@@ -98,7 +98,7 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
       activo: true,
       medicamentos: [{
         id: 'medicamento-1',
-        nombre: 'Paracetamol',
+        nombre: 'Parecetamol ',
         concentracion: '500 mg',
         dosis: '1 cápsula',
         frecuencia: 'Cada 8 horas',

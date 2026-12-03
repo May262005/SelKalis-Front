@@ -42,6 +42,15 @@ export function matchesSearch(term: string, values: Array<string | null | undefi
   return queryTokens.every(query => contentTokens.some(content => {
     if (content.includes(query)) return true;
     const maxDistance = query.length >= 7 ? 2 : query.length >= 4 ? 1 : 0;
-    return maxDistance > 0 && isWithinEditDistance(query, content, maxDistance);
+    if (maxDistance === 0) return false;
+    if (isWithinEditDistance(query, content, maxDistance)) return true;
+
+    const minPrefixLength = Math.max(1, query.length - maxDistance);
+    const maxPrefixLength = Math.min(content.length, query.length + maxDistance);
+    for (let length = minPrefixLength; length <= maxPrefixLength; length++) {
+      if (isWithinEditDistance(query, content.slice(0, length), maxDistance)) return true;
+    }
+
+    return false;
   }));
 }
