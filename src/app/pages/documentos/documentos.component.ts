@@ -2,11 +2,9 @@ import { Component, OnInit, ChangeDetectorRef, Inject, PLATFORM_ID, ViewChild, E
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
-import { Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
 import { SafeUrlPipe } from './safe-url.pipe';
 import { DocumentosService, Documento } from '../../services/documentos.service';
-import { SearchService } from '../../services/search.service';
+import { matchesSearch } from '../../shared/search-matcher';
 
 @Component({
   selector: 'app-documentos',
@@ -23,17 +21,10 @@ export class DocumentosComponent implements OnInit, OnDestroy {
   filtroActual: string = 'todos';
   mostrarModal: boolean = false;
   isLoading: boolean = false;
-  isLoadingBusqueda: boolean = false;
   isLoadingSubida: boolean = false;
   errorMessage: string = '';
   
   private loadingTimeout: any = null;
-  
-  // ✅ Resultados de Elasticsearch (cache separado, NUNCA pisa this.documentos)
-  documentosResultados: Documento[] = [];
-  
-  private searchSubject = new Subject<string>();
-  private readonly MIN_SEARCH_CHARS = 2;
   
   // Vista previa
   mostrarVistaPrevia: boolean = false;
@@ -64,7 +55,6 @@ export class DocumentosComponent implements OnInit, OnDestroy {
 
   constructor(
     private documentosService: DocumentosService,
-    private searchService: SearchService,
     private cdr: ChangeDetectorRef,
     private sanitizer: DomSanitizer,
     @Inject(PLATFORM_ID) private platformId: Object
@@ -75,98 +65,12 @@ export class DocumentosComponent implements OnInit, OnDestroy {
       this.cargarDocumentos();
     }
 
-    // ==================== Búsqueda con Elasticsearch ====================
-    this.searchSubject.pipe(
-      debounceTime(400),
-      distinctUntilChanged(),
-      switchMap((termino) => {
-        if (termino.trim().length < this.MIN_SEARCH_CHARS) {
-          this.isLoadingBusqueda = false;
-          this.documentosResultados = [];
-          this.filtrarDocumentos();
-          return [];
-        }
-        this.isLoadingBusqueda = true;
-        return this.searchService.buscarModulo('documentos', termino, this.getFiltrosElasticsearch());
-      })
-    ).subscribe({
-      next: (response: any) => {
-        this.isLoadingBusqueda = false;
-        if (response && response.success && response.data?.resultados?.length > 0) {
-          this.documentosResultados = response.data.resultados.map((r: any) => ({
-            id: r.id,
-            nombre: r.datos?.nombre || r.titulo || '',
-            categoria: r.datos?.categoria || 'otro',
-            descripcion: r.datos?.descripcion || '',
-            tipo: r.datos?.tipo || '',
-            url: r.datos?.url || '',
-            tamano: r.datos?.tamano || '',
-            created_at: r.datos?.created_at || r.fecha || '',
-            fecha: r.datos?.fecha || ''
-          }));
-        } else {
-          this.documentosResultados = [];
-        }
-        this.filtrarDocumentos();
-        this.cdr.detectChanges();
-      },
-      error: () => {
-        this.isLoadingBusqueda = false;
-        this.documentosResultados = [];
-        this.filtrarDocumentos();
-        this.cdr.detectChanges();
-      }
-    });
   }
 
   ngOnDestroy() {
     this.clearLoadingTimeout();
     if (this.stream) {
       this.stream.getTracks().forEach(track => track.stop());
-    }
-  }
-
-  private getFiltrosElasticsearch(): any {
-    const filtros: any = {};
-    if (this.filtroActual !== 'todos') {
-      filtros.categoria = this.filtroActual;
-    }
-    return filtros;
-  }
-
-  private indexarDocumentosEnElasticsearch(documentos: Documento[]) {
-    for (const documento of documentos) {
-      if (documento.id) {
-        const doc = {
-          id: documento.id,
-          nombre: documento.nombre.replace(/\./g, ' '),
-          categoria: documento.categoria,
-          descripcion: documento.descripcion || '',
-          tipo: documento.tipo || '',
-          url: documento.url || '',
-          tamano: documento.tamano || '',
-          created_at: documento.created_at || '',
-          fecha: documento.fecha || ''
-        };
-        this.searchService.indexar('documentos', doc).subscribe();
-      }
-    }
-  }
-
-  private indexarDocumento(documento: Documento) {
-    if (documento.id) {
-      const doc = {
-        id: documento.id,
-        nombre: documento.nombre.replace(/\./g, ' '),
-        categoria: documento.categoria,
-        descripcion: documento.descripcion || '',
-        tipo: documento.tipo || '',
-        url: documento.url || '',
-        tamano: documento.tamano || '',
-        created_at: documento.created_at || '',
-        fecha: documento.fecha || ''
-      };
-      this.searchService.indexar('documentos', doc).subscribe();
     }
   }
 
@@ -196,8 +100,6 @@ export class DocumentosComponent implements OnInit, OnDestroy {
     this.errorMessage = '';
     this.cdr.detectChanges();
 
-    // ✅ Limpiar resultados de búsqueda al recargar
-    this.documentosResultados = [];
     this.terminoBusqueda = '';
 
     this.documentosService.getDocumentos(this.filtroActual === 'todos' ? undefined : this.filtroActual).subscribe({
@@ -206,7 +108,6 @@ export class DocumentosComponent implements OnInit, OnDestroy {
         this.isLoading = false;
         if (response.success && response.data) {
           this.documentos = response.data;
-          this.indexarDocumentosEnElasticsearch(response.data);
           this.filtrarDocumentos();
           this.cdr.detectChanges();
           setTimeout(() => this.cdr.detectChanges(), 50);
@@ -230,22 +131,19 @@ export class DocumentosComponent implements OnInit, OnDestroy {
 
   // ✅ METODO PRINCIPAL DE FILTRADO - IGUAL QUE TRATAMIENTOS
   filtrarDocumentos() {
-    const usarBusquedaES = this.terminoBusqueda.trim().length >= this.MIN_SEARCH_CHARS
-      && this.documentosResultados.length > 0;
-
-    let filtrados = usarBusquedaES ? [...this.documentosResultados] : [...this.documentos];
+    let filtrados = [...this.documentos];
 
     if (this.filtroActual !== 'todos') {
       filtrados = filtrados.filter(d => d.categoria === this.filtroActual);
     }
 
-    // Si venimos de Elasticsearch, el término ya se aplicó en el backend
-    if (!usarBusquedaES && this.terminoBusqueda.trim()) {
-      const term = this.terminoBusqueda.toLowerCase();
-      filtrados = filtrados.filter(d =>
-        d.nombre.toLowerCase().includes(term) ||
-        (d.descripcion && d.descripcion.toLowerCase().includes(term))
-      );
+    if (this.terminoBusqueda.trim()) {
+      filtrados = filtrados.filter(d => matchesSearch(this.terminoBusqueda, [
+        d.nombre,
+        d.categoria,
+        d.descripcion,
+        d.tipo
+      ]));
     }
 
     this.documentosFiltrados = filtrados;
@@ -254,7 +152,7 @@ export class DocumentosComponent implements OnInit, OnDestroy {
 
   onSearchChange(termino: string) {
     this.terminoBusqueda = termino;
-    this.searchSubject.next(termino);
+    this.filtrarDocumentos();
   }
 
   cambiarFiltro(filtro: string) {
@@ -452,7 +350,6 @@ export class DocumentosComponent implements OnInit, OnDestroy {
           this.cerrarModal();
           this.showToast('Documento subido correctamente', 'success');
           if (response.data) {
-            this.indexarDocumento(response.data);
           }
         } else {
           this.errorMessage = response.error || 'Error al subir el documento';

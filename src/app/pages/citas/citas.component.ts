@@ -1,10 +1,9 @@
 import { Component, OnInit, Inject, PLATFORM_ID, ChangeDetectorRef } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { forkJoin, Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
+import { forkJoin } from 'rxjs';
 import { CitasService, Cita } from '../../services/citas.service';
-import { SearchService } from '../../services/search.service';
+import { matchesSearch } from '../../shared/search-matcher';
 
 @Component({
   selector: 'app-citas',
@@ -27,7 +26,6 @@ export class CitasComponent implements OnInit {
   esReagendar: boolean = false;
   esEdicion: boolean = false;
   isLoading: boolean = false;
-  isLoadingBusqueda: boolean = false;
   errorMessage: string = '';
   fechaMinima: string = '';
 
@@ -54,12 +52,6 @@ export class CitasComponent implements OnInit {
   itemsPorPagina: number = 10;
   paginaActual: number = 1;
 
-  // ✅ Resultados de Elasticsearch (cache separado, nunca pisa this.citas)
-  citasResultados: Cita[] = [];
-
-  private searchSubject = new Subject<string>();
-  private readonly MIN_SEARCH_CHARS = 1;
-
   nuevaCita = {
     titulo: '',
     especialidad: '',
@@ -72,7 +64,6 @@ export class CitasComponent implements OnInit {
 
   constructor(
     private citasService: CitasService,
-    private searchService: SearchService,
     private cdr: ChangeDetectorRef,
     @Inject(PLATFORM_ID) private platformId: Object
   ) {}
@@ -88,98 +79,6 @@ export class CitasComponent implements OnInit {
       this.cargarCitas();
     }
 
-    // ==================== Búsqueda con Elasticsearch ====================
-    this.searchSubject.pipe(
-      debounceTime(300),
-      distinctUntilChanged(),
-      switchMap((termino) => {
-        if (termino.trim().length < this.MIN_SEARCH_CHARS) {
-          this.isLoadingBusqueda = false;
-          this.citasResultados = [];
-          this.filtrarCitas();
-          return [];
-        }
-        this.isLoadingBusqueda = true;
-        return this.searchService.buscarModulo('citas', termino, this.getFiltrosElasticsearch());
-      })
-    ).subscribe({
-      next: (response: any) => {
-        this.isLoadingBusqueda = false;
-        if (response && response.success && response.data?.resultados?.length > 0) {
-          this.citasResultados = response.data.resultados.map((r: any) => ({
-            id: r.id,
-            titulo: r.datos?.titulo || r.titulo || '',
-            especialidad: r.datos?.especialidad || r.especialidad || '',
-            fecha: r.datos?.fecha || r.fecha || '',
-            hora: r.datos?.hora || r.hora || '',
-            tipo: r.datos?.tipo || r.tipo || 'Presencial',
-            lugar: r.datos?.lugar || r.lugar || '',
-            notas: r.datos?.notas || r.notas || '',
-            estado: r.datos?.estado || r.estado || 'pendiente',
-            recordatorio: r.datos?.recordatorio || false
-          }));
-        } else {
-          this.citasResultados = [];
-        }
-        this.filtrarCitas();
-        this.cdr.detectChanges();
-      },
-      error: () => {
-        this.isLoadingBusqueda = false;
-        this.citasResultados = [];
-        this.filtrarCitas();
-      }
-    });
-  }
-
-  private getFiltrosElasticsearch(): any {
-    const filtros: any = {};
-    if (this.filtroActual === 'pendientes') {
-      filtros.estado = 'pendiente';
-    } else if (this.filtroActual === 'completadas') {
-      filtros.estado = 'completada';
-    } else if (this.filtroActual === 'canceladas') {
-      filtros.estado = 'cancelada';
-    }
-    return filtros;
-  }
-
-  private indexarCitasEnElasticsearch(citas: Cita[]) {
-    for (const cita of citas) {
-      if (cita.id) {
-        const documento = {
-          id: cita.id,
-          titulo: cita.titulo.replace(/\./g, ' '),
-          especialidad: cita.especialidad,
-          fecha: cita.fecha,
-          hora: cita.hora,
-          tipo: cita.tipo,
-          lugar: cita.lugar || '',
-          notas: cita.notas || '',
-          estado: cita.estado,
-          recordatorio: cita.recordatorio || false
-        };
-        this.searchService.indexar('citas', documento).subscribe();
-      }
-    }
-  }
-
-  private indexarCita(cita: Cita) {
-    if (cita.id) {
-      const documento = {
-        id: cita.id,
-        titulo: cita.titulo.replace(/\./g, ' '),
-        especialidad: cita.especialidad,
-        fecha: cita.fecha,
-        hora: cita.hora,
-        tipo: cita.tipo,
-        lugar: cita.lugar || '',
-        notas: cita.notas || '',
-        estado: cita.estado,
-        recordatorio: cita.recordatorio || false
-      };
-      this.searchService.indexar('citas', documento).subscribe();
-    }
   }
 
   get totalPaginas(): number {
@@ -244,7 +143,6 @@ export class CitasComponent implements OnInit {
           this.citasOriginales = response.data;
           this.citas = response.data;
           this.marcarCitasVencidasComoCompletadas();
-          this.indexarCitasEnElasticsearch(response.data);
           this.cdr.detectChanges();
           setTimeout(() => this.cdr.detectChanges(), 50);
         } else {
@@ -279,7 +177,6 @@ export class CitasComponent implements OnInit {
     forkJoin(cambios).subscribe({
       next: () => {
         vencidas.forEach(v => { v.estado = 'completada'; });
-        this.indexarCitasEnElasticsearch(vencidas);
         this.filtrarCitas();
         this.actualizarVista();
         this.cdr.detectChanges();
@@ -294,10 +191,7 @@ export class CitasComponent implements OnInit {
 
   // ✅ METODO PRINCIPAL DE FILTRADO - igual que en tratamientos
   filtrarCitas() {
-    const usarBusquedaES = this.terminoBusqueda.trim().length >= this.MIN_SEARCH_CHARS
-      && this.citasResultados.length > 0;
-
-    let filtrados = usarBusquedaES ? [...this.citasResultados] : [...this.citas];
+    let filtrados = [...this.citas];
 
     if (this.filtroActual === 'pendientes') {
       filtrados = filtrados.filter(c => c.estado === 'pendiente');
@@ -307,14 +201,14 @@ export class CitasComponent implements OnInit {
       filtrados = filtrados.filter(c => c.estado === 'cancelada');
     }
 
-    // Si venimos de Elasticsearch, el término ya se aplicó en el backend
-    if (!usarBusquedaES && this.terminoBusqueda.trim()) {
-      const term = this.terminoBusqueda.toLowerCase();
-      filtrados = filtrados.filter(c =>
-        c.titulo.toLowerCase().includes(term) ||
-        c.especialidad.toLowerCase().includes(term) ||
-        (c.lugar && c.lugar.toLowerCase().includes(term))
-      );
+    if (this.terminoBusqueda.trim()) {
+      filtrados = filtrados.filter(c => matchesSearch(this.terminoBusqueda, [
+        c.titulo,
+        c.especialidad,
+        c.lugar,
+        c.notas,
+        c.tipo
+      ]));
     }
 
     this.citasFiltradas = filtrados;
@@ -324,7 +218,7 @@ export class CitasComponent implements OnInit {
 
   onSearchChange(termino: string) {
     this.terminoBusqueda = termino;
-    this.searchSubject.next(termino);
+    this.filtrarCitas();
   }
 
   cambiarFiltro(filtro: string) {
@@ -703,9 +597,6 @@ export class CitasComponent implements OnInit {
               this.esReagendar ? 'Cita reagendada correctamente' : 'Cita actualizada correctamente',
               'success'
             );
-            if (response.data) {
-              this.indexarCita(response.data);
-            }
           } else {
             this.errorMessage = response.error || 'Error al actualizar';
             this.showToast(this.errorMessage, 'error');
@@ -725,9 +616,6 @@ export class CitasComponent implements OnInit {
             this.cargarCitas();
             this.cerrarModal();
             this.showToast('Cita registrada correctamente', 'success');
-            if (response.data) {
-              this.indexarCita(response.data);
-            }
           } else {
             this.errorMessage = response.error || 'Error al guardar';
             this.showToast(this.errorMessage, 'error');
@@ -792,10 +680,6 @@ export class CitasComponent implements OnInit {
               this.cargarCitas();
               this.cerrarModalDetalle();
               this.showToast('Cita cancelada', 'success');
-              const cita = this.citas.find(c => c.id === id);
-              if (cita) {
-                this.indexarCita(cita);
-              }
             }
             this.cdr.detectChanges();
           },

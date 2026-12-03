@@ -1,10 +1,9 @@
 import { Component, OnInit, ChangeDetectorRef, Inject, PLATFORM_ID } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { forkJoin, Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
+import { forkJoin } from 'rxjs';
 import { TratamientosService, Tratamiento, Medicamento, TomaRealizada, HistorialAjuste } from '../../services/tratamientos.service';
-import { SearchService } from '../../services/search.service';
+import { matchesSearch } from '../../shared/search-matcher';
 
 @Component({
   selector: 'app-tratamientos',
@@ -30,7 +29,6 @@ export class TratamientosComponent implements OnInit {
   isLoadingSuspension: boolean = false;
   isLoadingMedicamento: boolean = false;
   isLoadingEditarMedicamento: boolean = false;
-  isLoadingBusqueda: boolean = false;
   errorMessage: string = '';
   errorGuardando: string = '';
 
@@ -39,17 +37,6 @@ export class TratamientosComponent implements OnInit {
   itemsPorPagina: number = 10;
   paginaActual: number = 1;
   paginaMedicamentos: number = 1;
-
-  // Subject para búsqueda con debounce
-  private searchSubject = new Subject<string>();
-  private searchMedSubject = new Subject<string>();
-  private readonly MIN_SEARCH_CHARS = 2;
-
-  // ✅ Resultados de Elasticsearch para TRATAMIENTOS (cache separado, nunca pisa this.tratamientos)
-  tratamientosResultados: Tratamiento[] = [];
-
-  // ✅ Resultados de Elasticsearch para medicamentos
-  medicamentosResultados: { tratamientoId: string; tratamientoNombre: string; tratamientoEstado: string; medicamento: Medicamento }[] = [];
 
   // Modal Tratamiento
   mostrarModalTratamiento: boolean = false;
@@ -165,7 +152,6 @@ export class TratamientosComponent implements OnInit {
 
   constructor(
     private tratamientosService: TratamientosService,
-    private searchService: SearchService,
     private cdr: ChangeDetectorRef,
     @Inject(PLATFORM_ID) private platformId: Object
   ) {}
@@ -181,229 +167,6 @@ export class TratamientosComponent implements OnInit {
       }, 60000);
     }
 
-    // ==================== Búsqueda de TRATAMIENTOS con Elasticsearch ====================
-    this.searchSubject.pipe(
-      debounceTime(400),
-      distinctUntilChanged(),
-      switchMap((termino) => {
-        if (termino.trim().length < this.MIN_SEARCH_CHARS) {
-          this.isLoadingBusqueda = false;
-          this.tratamientosResultados = [];
-          this.filtrarTratamientos();
-          return [];
-        }
-        this.isLoadingBusqueda = true;
-        return this.searchService.buscarModulo('tratamientos', termino, this.getFiltrosTratamientos());
-      })
-    ).subscribe({
-      next: (response: any) => {
-        this.isLoadingBusqueda = false;
-        if (response && response.success && response.data?.resultados?.length > 0) {
-          this.tratamientosResultados = response.data.resultados.map((r: any) => ({
-            id: r.id,
-            nombre: r.datos?.nombre || r.titulo || '',
-            diagnostico: r.datos?.diagnostico || r.descripcion || '',
-            fecha_inicio: r.datos?.fecha_inicio || r.fecha || '',
-            fecha_fin: r.datos?.fecha_fin || '',
-            notas: r.datos?.notas || '',
-            estado: r.datos?.estado || r.estado || 'activo',
-            activo: r.datos?.activo !== false,
-            medicamentos: (r.datos?.medicamentos || []).map((med: any) => ({
-              id: med.id,
-              nombre: med.nombre,
-              concentracion: med.concentracion || '',
-              dosis: med.dosis || '',
-              frecuencia: med.frecuencia,
-              hora_inicio: med.hora_inicio || '',
-              duracion_dias: med.duracion_dias || 0,
-              instrucciones: med.instrucciones || '',
-              activo: med.activo !== false,
-              tomas: med.tomas || [],
-              horariosCalculados: this.calcularHorarios(med.frecuencia, med.hora_inicio)
-            })),
-            historial_ajustes: r.datos?.historial_ajustes || [],
-            ultimo_ajuste: r.datos?.ultimo_ajuste || ''
-          }));
-        } else {
-          this.tratamientosResultados = [];
-        }
-        this.filtrarTratamientos();
-        this.cdr.detectChanges();
-      },
-      error: () => {
-        this.isLoadingBusqueda = false;
-        this.tratamientosResultados = [];
-        this.filtrarTratamientos();
-      }
-    });
-
-    // ==================== Búsqueda de MEDICAMENTOS con Elasticsearch ====================
-    this.searchMedSubject.pipe(
-      debounceTime(400),
-      distinctUntilChanged(),
-      switchMap((termino) => {
-        if (termino.trim().length < this.MIN_SEARCH_CHARS) {
-          this.isLoadingBusqueda = false;
-          this.medicamentosResultados = [];
-          return [];
-        }
-        this.isLoadingBusqueda = true;
-        return this.searchService.buscarModulo('medicamentos', termino);
-      })
-    ).subscribe({
-      next: (response: any) => {
-        this.isLoadingBusqueda = false;
-
-        if (response && response.success && response.data?.resultados?.length > 0) {
-          this.medicamentosResultados = response.data.resultados.map((r: any) => {
-            const datos = r.datos || r;
-            const tratamientoId = datos.tratamiento_id || '';
-            const tratamiento = this.tratamientos.find(t => t.id === tratamientoId);
-
-            return {
-              tratamientoId: tratamientoId,
-              tratamientoNombre: tratamiento?.nombre || datos.tratamiento_nombre || 'Sin tratamiento',
-              tratamientoEstado: tratamiento?.estado || 'activo',
-              medicamento: {
-                id: r.id,
-                nombre: datos.nombre || r.titulo || '',
-                concentracion: datos.concentracion || '',
-                dosis: datos.dosis || '',
-                frecuencia: datos.frecuencia || '',
-                hora_inicio: datos.hora_inicio || '',
-                duracion_dias: datos.duracion_dias || 0,
-                instrucciones: datos.instrucciones || '',
-                activo: datos.activo !== false,
-                tomas: datos.tomas || [],
-                horariosCalculados: this.calcularHorarios(datos.frecuencia || '', datos.hora_inicio || ''),
-                historial_ajustes: datos.historial_ajustes || []
-              }
-            };
-          });
-
-          this.cdr.detectChanges();
-        } else {
-          this.medicamentosResultados = [];
-          this.cdr.detectChanges();
-        }
-      },
-      error: () => {
-        this.isLoadingBusqueda = false;
-        this.medicamentosResultados = [];
-        this.cdr.detectChanges();
-      }
-    });
-  }
-
-  // ==================== BÚSQUEDA CON ELASTICSEARCH ====================
-  private getFiltrosTratamientos(): any {
-    const filtros: any = {};
-    if (this.filtroActual === 'en_curso') {
-      filtros.estado = 'activo';
-      filtros.activo = true;
-    } else if (this.filtroActual === 'completados') {
-      filtros.estado = 'completado';
-    } else if (this.filtroActual === 'suspendidos') {
-      filtros.activo = false;
-    }
-    return filtros;
-  }
-
-  // ==================== INDEXAR EN ELASTICSEARCH ====================
-  private indexarTratamientosEnElasticsearch(tratamientos: any[]) {
-    for (const tratamiento of tratamientos) {
-      if (tratamiento.id) {
-        const documento = {
-          id: tratamiento.id,
-          nombre: tratamiento.nombre,
-          diagnostico: tratamiento.diagnostico || '',
-          fecha_inicio: tratamiento.fecha_inicio,
-          fecha_fin: tratamiento.fecha_fin || '',
-          notas: tratamiento.notas || '',
-          estado: tratamiento.estado,
-          activo: tratamiento.activo !== false,
-          medicamentos: (tratamiento.medicamentos || []).map((med: any) => ({
-            id: med.id,
-            nombre: med.nombre,
-            concentracion: med.concentracion || '',
-            dosis: med.dosis || '',
-            frecuencia: med.frecuencia,
-            hora_inicio: med.hora_inicio || '',
-            duracion_dias: med.duracion_dias || 0,
-            instrucciones: med.instrucciones || '',
-            activo: med.activo !== false
-          }))
-        };
-        this.searchService.indexar('tratamientos', documento).subscribe();
-
-        if (tratamiento.medicamentos) {
-          for (const med of tratamiento.medicamentos) {
-            if (med.id) {
-              const medDoc = {
-                id: med.id,
-                nombre: med.nombre,
-                concentracion: med.concentracion || '',
-                dosis: med.dosis || '',
-                frecuencia: med.frecuencia,
-                hora_inicio: med.hora_inicio || '',
-                duracion_dias: med.duracion_dias,
-                instrucciones: med.instrucciones || '',
-                tratamiento_id: tratamiento.id,
-                tratamiento_nombre: tratamiento.nombre,
-                activo: med.activo !== false
-              };
-              this.searchService.indexar('medicamentos', medDoc).subscribe();
-            }
-          }
-        }
-      }
-    }
-  }
-
-  private indexarTratamiento(tratamiento: any) {
-    if (tratamiento.id) {
-      const documento = {
-        id: tratamiento.id,
-        nombre: tratamiento.nombre,
-        diagnostico: tratamiento.diagnostico || '',
-        fecha_inicio: tratamiento.fecha_inicio,
-        fecha_fin: tratamiento.fecha_fin || '',
-        notas: tratamiento.notas || '',
-        estado: tratamiento.estado,
-        activo: tratamiento.activo !== false,
-        medicamentos: (tratamiento.medicamentos || []).map((med: any) => ({
-          id: med.id,
-          nombre: med.nombre,
-          concentracion: med.concentracion || '',
-          dosis: med.dosis || '',
-          frecuencia: med.frecuencia,
-          hora_inicio: med.hora_inicio || '',
-          duracion_dias: med.duracion_dias || 0,
-          instrucciones: med.instrucciones || '',
-          activo: med.activo !== false
-        }))
-      };
-      this.searchService.indexar('tratamientos', documento).subscribe();
-    }
-  }
-
-  private indexarMedicamento(medicamento: any, tratamientoId: string, tratamientoNombre: string) {
-    if (medicamento.id) {
-      const medDoc = {
-        id: medicamento.id,
-        nombre: medicamento.nombre,
-        concentracion: medicamento.concentracion || '',
-        dosis: medicamento.dosis || '',
-        frecuencia: medicamento.frecuencia,
-        hora_inicio: medicamento.hora_inicio || '',
-        duracion_dias: medicamento.duracion_dias,
-        instrucciones: medicamento.instrucciones || '',
-        tratamiento_id: tratamientoId,
-        tratamiento_nombre: tratamientoNombre,
-        activo: medicamento.activo !== false
-      };
-      this.searchService.indexar('medicamentos', medDoc).subscribe();
-    }
   }
 
   // ==================== MÉTODOS EXISTENTES (MODIFICADOS) ====================
@@ -417,7 +180,7 @@ export class TratamientosComponent implements OnInit {
     return this.tratamientosFiltrados.slice(inicio, inicio + this.itemsPorPagina);
   }
 
-  // ✅ Helper único que aplica filtroMedicamentos, sin importar el origen de los datos
+  // Applies medication status filters to the loaded treatment data.
   private filtrarItemsMedicamento(
     items: { tratamientoId: string; tratamientoNombre: string; tratamientoEstado: string; medicamento: Medicamento }[]
   ): { tratamientoId: string; tratamientoNombre: string; tratamientoEstado: string; medicamento: Medicamento }[] {
@@ -446,15 +209,7 @@ export class TratamientosComponent implements OnInit {
     });
   }
 
-  // ✅ GETTER MODIFICADO: usa Elasticsearch cuando hay búsqueda, pero SIEMPRE respeta el filtro activo
   get medicamentosFiltrados(): { tratamientoId: string; tratamientoNombre: string; tratamientoEstado: string; medicamento: Medicamento }[] {
-    const usarBusquedaES = this.terminoBusqueda.trim().length >= this.MIN_SEARCH_CHARS
-      && this.medicamentosResultados.length > 0;
-
-    if (usarBusquedaES) {
-      return this.filtrarItemsMedicamento(this.medicamentosResultados);
-    }
-
     let base: { tratamientoId: string; tratamientoNombre: string; tratamientoEstado: string; medicamento: Medicamento }[] = [];
 
     for (const trat of this.tratamientos) {
@@ -471,11 +226,13 @@ export class TratamientosComponent implements OnInit {
     let resultado = this.filtrarItemsMedicamento(base);
 
     if (this.terminoBusqueda.trim()) {
-      const term = this.terminoBusqueda.toLowerCase().trim();
-      resultado = resultado.filter((r: any) =>
-        r.medicamento.nombre.toLowerCase().includes(term) ||
-        r.tratamientoNombre.toLowerCase().includes(term)
-      );
+      resultado = resultado.filter(r => matchesSearch(this.terminoBusqueda, [
+        r.medicamento.nombre,
+        r.medicamento.concentracion,
+        r.medicamento.dosis,
+        r.medicamento.instrucciones,
+        r.tratamientoNombre
+      ]));
     }
 
     return resultado;
@@ -685,7 +442,6 @@ export class TratamientosComponent implements OnInit {
     return `${porcentaje}% (${completadas}/${total} tomas)`;
   }
 
-  // ✅ Ya no borra medicamentosResultados: el cache de búsqueda persiste al cambiar de pestaña
   cambiarVista(vista: 'tratamientos' | 'medicamentos') {
     this.vistaActual = vista;
     this.paginaActual = 1;
@@ -753,8 +509,6 @@ export class TratamientosComponent implements OnInit {
           this.tratamientos = this.transformarTratamientos(response.data);
           this.verificarYActualizarEstados();
           this.filtrarTratamientos();
-          // Indexar en Elasticsearch
-          this.indexarTratamientosEnElasticsearch(response.data);
           this.cdr.detectChanges();
           setTimeout(() => this.cdr.detectChanges(), 50);
         } else {
@@ -828,26 +582,9 @@ export class TratamientosComponent implements OnInit {
     }));
   }
 
-  // ✅ CORREGIDO: cruza los resultados de ES contra this.tratamientos (datos frescos)
-  // para que el filtro por estado/activo/fechas nunca dependa de un documento desactualizado
-  // en Elasticsearch (por ejemplo, un tratamiento que ya se suspendió/reactivó pero cuyo
-  // documento indexado todavía dice el estado viejo).
   filtrarTratamientos() {
     const hoy = this.formatearFechaLocal(new Date());
-    const usarBusquedaES = this.terminoBusqueda.trim().length >= this.MIN_SEARCH_CHARS
-      && this.tratamientosResultados.length > 0;
-
-    let filtrados: Tratamiento[];
-
-    if (usarBusquedaES) {
-      // Para cada resultado de ES, si existe localmente usamos la versión fresca (this.tratamientos).
-      // Si no existe localmente (por ejemplo, se eliminó), lo descartamos para no mostrar datos fantasma.
-      filtrados = this.tratamientosResultados
-        .map((t: Tratamiento) => this.getTratamientoCompleto(t.id as string))
-        .filter((t: Tratamiento | null): t is Tratamiento => t !== null);
-    } else {
-      filtrados = [...this.tratamientos];
-    }
+    let filtrados = [...this.tratamientos];
 
     if (this.filtroActual === 'suspendidos') {
       filtrados = filtrados.filter((t: Tratamiento) => t.activo === false);
@@ -869,13 +606,12 @@ export class TratamientosComponent implements OnInit {
       filtrados = filtrados.filter((t: Tratamiento) => t.estado === 'completado');
     }
 
-    // Si venimos de Elasticsearch, el término ya se aplicó en el backend; no filtramos texto de nuevo
-    if (!usarBusquedaES && this.terminoBusqueda.trim()) {
-      const term = this.terminoBusqueda.toLowerCase();
-      filtrados = filtrados.filter((t: Tratamiento) =>
-        t.nombre.toLowerCase().includes(term) ||
-        (t.diagnostico && t.diagnostico.toLowerCase().includes(term))
-      );
+    if (this.terminoBusqueda.trim()) {
+      filtrados = filtrados.filter((t: Tratamiento) => matchesSearch(this.terminoBusqueda, [
+        t.nombre,
+        t.diagnostico,
+        t.notas
+      ]));
     }
 
     this.tratamientosFiltrados = filtrados;
@@ -884,11 +620,9 @@ export class TratamientosComponent implements OnInit {
     this.cdr.detectChanges();
   }
 
-  // ✅ MODIFICADO: siempre dispara ambas búsquedas, sin importar la vista activa
   onSearchChange(termino: string) {
     this.terminoBusqueda = termino;
-    this.searchSubject.next(termino);
-    this.searchMedSubject.next(termino);
+    this.filtrarTratamientos();
   }
 
   toggleTratamiento(id: string | number) {
@@ -1095,10 +829,6 @@ export class TratamientosComponent implements OnInit {
             this.cargarTratamientos();
             this.cerrarModalTratamiento();
             this.showToast('Tratamiento actualizado correctamente', 'success');
-            // ✅ Reindexar de inmediato con los datos actualizados
-            if (response.data) {
-              this.indexarTratamiento(response.data);
-            }
           } else {
             this.errorGuardando = response.error || 'Error al actualizar';
             this.showToast(this.errorGuardando, 'error');
@@ -1173,15 +903,6 @@ export class TratamientosComponent implements OnInit {
           this.cargarTratamientos();
           this.cerrarModalTratamiento();
           this.showToast('Tratamiento guardado correctamente', 'success');
-          // Indexar en Elasticsearch
-          if (response.data) {
-            this.indexarTratamiento(response.data);
-            if (response.data.medicamentos) {
-              for (const med of response.data.medicamentos) {
-                this.indexarMedicamento(med, response.data.id, response.data.nombre);
-              }
-            }
-          }
         } else {
           this.errorGuardando = response.error || 'Error al guardar';
           this.showToast(this.errorGuardando, 'error');
@@ -1241,10 +962,6 @@ export class TratamientosComponent implements OnInit {
           this.cargarTratamientos();
           this.cerrarModalSuspenderTratamiento();
           this.showToast('Tratamiento suspendido correctamente', 'success');
-          // ✅ Reindexar de inmediato
-          if (response.data) {
-            this.indexarTratamiento(response.data);
-          }
         } else {
           this.errorGuardando = response.error || 'Error al suspender';
           this.showToast(this.errorGuardando, 'error');
@@ -1270,10 +987,6 @@ export class TratamientosComponent implements OnInit {
         if (response.success) {
           this.cargarTratamientos();
           this.showToast('Tratamiento reactivado correctamente', 'success');
-          // ✅ Reindexar de inmediato
-          if (response.data) {
-            this.indexarTratamiento(response.data);
-          }
         }
         this.cdr.detectChanges();
       },
@@ -1403,11 +1116,6 @@ export class TratamientosComponent implements OnInit {
           this.cargarTratamientos();
           this.cerrarModalMedicamento();
           this.showToast('Medicamento agregado al tratamiento', 'success');
-          // Indexar en Elasticsearch
-          if (response.data) {
-            const tratamiento = this.tratamientos.find(t => t.id === this.tratamientoIdActivo);
-            this.indexarMedicamento(response.data, this.tratamientoIdActivo!, tratamiento?.nombre || '');
-          }
         } else {
           this.errorGuardando = response.error || 'Error al agregar';
           this.showToast(this.errorGuardando, 'error');
@@ -1504,11 +1212,6 @@ export class TratamientosComponent implements OnInit {
           this.cargarTratamientos();
           this.cerrarModalEditarMedicamento();
           this.showToast('Medicamento actualizado correctamente', 'success');
-          // Re-indexar
-          if (response.data) {
-            const tratamiento = this.tratamientos.find(t => t.id === this.medicamentoEditandoTratamientoId);
-            this.indexarMedicamento(response.data, this.medicamentoEditandoTratamientoId!, tratamiento?.nombre || '');
-          }
         } else {
           this.errorGuardando = response.error || 'Error al actualizar';
           this.showToast(this.errorGuardando, 'error');
@@ -1632,14 +1335,6 @@ export class TratamientosComponent implements OnInit {
           this.cargarTratamientos();
           this.cerrarModalAjuste();
           this.showToast(mensajeExito[this.tipoAjuste!] || 'Ajuste realizado', 'success');
-          // ✅ Reindexar de inmediato con los datos actualizados del medicamento
-          if (response.data && tratamientoDelAjuste) {
-            this.indexarMedicamento(
-              response.data,
-              tratamientoDelAjuste.id as string,
-              tratamientoDelAjuste.nombre
-            );
-          }
         } else {
           this.showToast(response.error || 'Error al realizar el ajuste', 'error');
         }
@@ -1669,14 +1364,6 @@ export class TratamientosComponent implements OnInit {
         if (response.success) {
           this.cargarTratamientos();
           this.showToast('Medicamento reactivado correctamente', 'success');
-          // ✅ Reindexar de inmediato
-          if (response.data && tratamientoDelMed) {
-            this.indexarMedicamento(
-              response.data,
-              tratamientoDelMed.id as string,
-              tratamientoDelMed.nombre
-            );
-          }
         } else {
           this.showToast(response.error || 'Error al reactivar', 'error');
         }

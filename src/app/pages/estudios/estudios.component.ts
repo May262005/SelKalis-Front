@@ -1,10 +1,9 @@
 import { Component, OnInit, Inject, PLATFORM_ID, ChangeDetectorRef } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { forkJoin, Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
+import { forkJoin } from 'rxjs';
 import { EstudiosService, Estudio } from '../../services/estudios.service';
-import { SearchService } from '../../services/search.service';
+import { matchesSearch } from '../../shared/search-matcher';
 
 @Component({
   selector: 'app-estudios',
@@ -21,7 +20,6 @@ export class EstudiosComponent implements OnInit {
   terminoBusqueda: string = '';
   filtroActual: string = 'todos';
   isLoading: boolean = false;
-  isLoadingBusqueda: boolean = false;
   errorMessage: string = '';
   errorGuardando: string = '';
   hoy: Date = new Date();
@@ -47,12 +45,6 @@ export class EstudiosComponent implements OnInit {
   semanaActual: Date[] = [];
   estudiosPorHora: { hora: string; estudios: Estudio[] }[] = [];
   diasDelMes: { fecha: Date; dia: number; estudios: Estudio[] }[] = [];
-
-  // ✅ Resultados de Elasticsearch (cache separado, nunca pisa this.estudios)
-  estudiosResultados: Estudio[] = [];
-
-  private searchSubject = new Subject<string>();
-  private readonly MIN_SEARCH_CHARS = 1;
 
   nuevoEstudio = {
     titulo: '',
@@ -86,7 +78,6 @@ export class EstudiosComponent implements OnInit {
 
   constructor(
     private estudiosService: EstudiosService,
-    private searchService: SearchService,
     private cdr: ChangeDetectorRef,
     @Inject(PLATFORM_ID) private platformId: Object
   ) {}
@@ -103,92 +94,6 @@ export class EstudiosComponent implements OnInit {
       this.cargarEstudios();
     }
 
-    // ==================== Búsqueda con Elasticsearch ====================
-    this.searchSubject.pipe(
-      debounceTime(300),
-      distinctUntilChanged(),
-      switchMap((termino) => {
-        if (termino.trim().length < this.MIN_SEARCH_CHARS) {
-          this.isLoadingBusqueda = false;
-          this.estudiosResultados = [];
-          this.filtrarEstudios();
-          return [];
-        }
-        this.isLoadingBusqueda = true;
-        return this.searchService.buscarModulo('estudios', termino, this.getFiltrosElasticsearch());
-      })
-    ).subscribe({
-      next: (response: any) => {
-        this.isLoadingBusqueda = false;
-        if (response && response.success && response.data?.resultados?.length > 0) {
-          this.estudiosResultados = response.data.resultados.map((r: any) => ({
-            id: r.id,
-            titulo: r.datos?.titulo || r.titulo || '',
-            tipo: r.datos?.tipo || r.tipo || '',
-            fecha: r.datos?.fecha || r.fecha || '',
-            hora: r.datos?.hora || r.hora || '',
-            lugar: r.datos?.lugar || r.lugar || '',
-            notas: r.datos?.notas || r.notas || '',
-            estado: r.datos?.estado || r.estado || 'pendiente'
-          }));
-        } else {
-          this.estudiosResultados = [];
-        }
-        this.filtrarEstudios();
-        this.cdr.detectChanges();
-      },
-      error: () => {
-        this.isLoadingBusqueda = false;
-        this.estudiosResultados = [];
-        this.filtrarEstudios();
-      }
-    });
-  }
-
-  private getFiltrosElasticsearch(): any {
-    const filtros: any = {};
-    if (this.filtroActual === 'pendientes') {
-      filtros.estado = 'pendiente';
-    } else if (this.filtroActual === 'completados') {
-      filtros.estado = 'completado';
-    } else if (this.filtroActual === 'cancelados') {
-      filtros.estado = 'cancelado';
-    }
-    return filtros;
-  }
-
-  private indexarEstudiosEnElasticsearch(estudios: Estudio[]) {
-    for (const estudio of estudios) {
-      if (estudio.id) {
-        const documento = {
-          id: estudio.id,
-          titulo: estudio.titulo.replace(/\./g, ' '),
-          tipo: estudio.tipo,
-          fecha: estudio.fecha,
-          hora: estudio.hora,
-          lugar: estudio.lugar || '',
-          notas: estudio.notas || '',
-          estado: estudio.estado
-        };
-        this.searchService.indexar('estudios', documento).subscribe();
-      }
-    }
-  }
-
-  private indexarEstudio(estudio: Estudio) {
-    if (estudio.id) {
-      const documento = {
-        id: estudio.id,
-        titulo: estudio.titulo.replace(/\./g, ' '),
-        tipo: estudio.tipo,
-        fecha: estudio.fecha,
-        hora: estudio.hora,
-        lugar: estudio.lugar || '',
-        notas: estudio.notas || '',
-        estado: estudio.estado
-      };
-      this.searchService.indexar('estudios', documento).subscribe();
-    }
   }
 
   get totalPaginas(): number {
@@ -254,7 +159,6 @@ export class EstudiosComponent implements OnInit {
           this.estudiosOriginales = response.data;
           this.estudios = response.data;
           this.marcarEstudiosVencidosComoCompletados();
-          this.indexarEstudiosEnElasticsearch(response.data);
           this.cdr.detectChanges();
           setTimeout(() => this.cdr.detectChanges(), 50);
         } else {
@@ -289,7 +193,6 @@ export class EstudiosComponent implements OnInit {
     forkJoin(cambios).subscribe({
       next: () => {
         vencidos.forEach(v => { v.estado = 'completado'; });
-        this.indexarEstudiosEnElasticsearch(vencidos);
         this.filtrarEstudios();
         this.actualizarVista();
         this.cdr.detectChanges();
@@ -304,10 +207,7 @@ export class EstudiosComponent implements OnInit {
 
   // ✅ METODO PRINCIPAL DE FILTRADO - igual que en tratamientos
   filtrarEstudios() {
-    const usarBusquedaES = this.terminoBusqueda.trim().length >= this.MIN_SEARCH_CHARS
-      && this.estudiosResultados.length > 0;
-
-    let filtrados = usarBusquedaES ? [...this.estudiosResultados] : [...this.estudios];
+    let filtrados = [...this.estudios];
 
     if (this.filtroActual === 'pendientes') {
       filtrados = filtrados.filter(e => e.estado === 'pendiente');
@@ -317,14 +217,13 @@ export class EstudiosComponent implements OnInit {
       filtrados = filtrados.filter(e => e.estado === 'cancelado');
     }
 
-    // Si venimos de Elasticsearch, el término ya se aplicó en el backend
-    if (!usarBusquedaES && this.terminoBusqueda.trim()) {
-      const term = this.terminoBusqueda.toLowerCase();
-      filtrados = filtrados.filter(e =>
-        e.titulo.toLowerCase().includes(term) ||
-        e.tipo.toLowerCase().includes(term) ||
-        (e.lugar && e.lugar.toLowerCase().includes(term))
-      );
+    if (this.terminoBusqueda.trim()) {
+      filtrados = filtrados.filter(e => matchesSearch(this.terminoBusqueda, [
+        e.titulo,
+        e.tipo,
+        e.lugar,
+        e.notas
+      ]));
     }
 
     this.estudiosFiltrados = filtrados;
@@ -334,7 +233,7 @@ export class EstudiosComponent implements OnInit {
 
   onSearchChange(termino: string) {
     this.terminoBusqueda = termino;
-    this.searchSubject.next(termino);
+    this.filtrarEstudios();
   }
 
   cambiarFiltro(filtro: string) {
@@ -762,7 +661,6 @@ export class EstudiosComponent implements OnInit {
                           'Estudio registrado correctamente';
           this.showToast(mensaje, 'success');
           if (response.data) {
-            this.indexarEstudio(response.data);
           }
         } else {
           this.errorGuardando = response.error || 'Error al guardar';

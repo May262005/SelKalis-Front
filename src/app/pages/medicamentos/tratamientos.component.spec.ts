@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TratamientosComponent } from './tratamientos.component';
-import { TratamientosService } from '../../services/tratamientos.service';
-import { SearchService } from '../../services/search.service';
+import { Tratamiento, TratamientosService } from '../../services/tratamientos.service';
 import { ChangeDetectorRef, PLATFORM_ID } from '@angular/core';
 import { of, throwError } from 'rxjs';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -16,11 +15,6 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
   const mockTratamientosService = {
     getTratamientos: getTratamientosSpy
   };
-  const mockSearchService = {
-    indexar: () => of({}),
-    buscarModulo: () => of({})
-  };
-
   beforeEach(async () => {
     getTratamientosSpy.mockReset();
     getTratamientosSpy.mockReturnValue(of({ success: true, data: [] }));
@@ -29,7 +23,6 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
       imports: [TratamientosComponent],
       providers: [
         { provide: TratamientosService, useValue: mockTratamientosService },
-        { provide: SearchService, useValue: mockSearchService },
         { provide: ChangeDetectorRef, useValue: { detectChanges: () => {} } },
         { provide: PLATFORM_ID, useValue: 'browser' }
       ]
@@ -92,5 +85,36 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
     expect(component.isLoading).toBe(false);
     expect(component.errorMessage).toContain('Error al cargar los tratamientos');
     expect(toastSpy).toHaveBeenCalledWith('Error al cargar los tratamientos', 'error');
+  });
+
+  it('debe buscar tratamientos y medicamentos usando los datos ya cargados', () => {
+    component.tratamientos = [{
+      id: 'tratamiento-1',
+      nombre: 'Tratamiento respiratorio',
+      diagnostico: 'Infección',
+      fecha_inicio: '2026-12-01',
+      fecha_fin: '2026-12-10',
+      estado: 'activo',
+      activo: true,
+      medicamentos: [{
+        id: 'medicamento-1',
+        nombre: 'Amoxicilina',
+        concentracion: '500 mg',
+        dosis: '1 cápsula',
+        frecuencia: 'Cada 8 horas',
+        hora_inicio: '08:00',
+        duracion_dias: 7,
+        activo: true
+      }]
+    }];
+
+    component.onSearchChange('Infección');
+    expect(component.tratamientosFiltrados.map((tratamiento: Tratamiento) => tratamiento.id))
+      .toEqual(['tratamiento-1']);
+
+    component.vistaActual = 'medicamentos';
+    component.onSearchChange('Amoxicilina');
+    expect(component.medicamentosFiltrados.map(item => item.medicamento.id))
+      .toEqual(['medicamento-1']);
   });
 });
