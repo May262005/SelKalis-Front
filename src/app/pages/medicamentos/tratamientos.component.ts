@@ -780,6 +780,7 @@ export class TratamientosComponent implements OnInit {
 
     for (const tratamiento of this.tratamientos) {
       if (tratamiento.activo === false) continue;
+      if (tratamiento.fecha_fin >= hoy) continue;
 
       const progreso = this.calcularProgresoTratamiento(tratamiento);
 
@@ -1486,6 +1487,9 @@ export class TratamientosComponent implements OnInit {
       nombre: this.medicamentoEditandoData.nombre,
       concentracion: this.medicamentoEditandoData.concentracion,
       dosis: this.medicamentoEditandoData.dosis,
+      frecuencia: this.medicamentoEditandoData.frecuencia,
+      hora_inicio: this.medicamentoEditandoData.horaInicio,
+      duracion_dias: this.medicamentoEditandoData.duracionDias,
       instrucciones: this.medicamentoEditandoData.instrucciones
     };
 
