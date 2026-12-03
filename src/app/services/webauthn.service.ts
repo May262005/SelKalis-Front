@@ -31,9 +31,24 @@ export class WebAuthnService {
     return localStorage.getItem('sk_biometric_registered') === 'true';
   }
 
-  marcarRegistrada(): void {
+  obtenerCredencialLocalId(): string | null {
+    if (!this.isBrowser) return null;
+    return localStorage.getItem('sk_biometric_credential_id');
+  }
+
+  marcarRegistrada(credentialId?: string): void {
     if (this.isBrowser) {
       localStorage.setItem('sk_biometric_registered', 'true');
+      if (credentialId) {
+        localStorage.setItem('sk_biometric_credential_id', credentialId);
+      }
+    }
+  }
+
+  desmarcarRegistrada(): void {
+    if (this.isBrowser) {
+      localStorage.removeItem('sk_biometric_registered');
+      localStorage.removeItem('sk_biometric_credential_id');
     }
   }
 

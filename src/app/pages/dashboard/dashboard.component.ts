@@ -93,7 +93,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
       
       await this.webAuthn.verificarRegistro(token, credential, deviceLabel).toPromise();
       
-      this.webAuthn.marcarRegistrada();
+      this.webAuthn.marcarRegistrada(credential.id);
       this.biometriaRegistrada = true;
       this.cdr.detectChanges();
       this.showToast('Biometría activada. La próxima vez podrás entrar sin contraseña.', 'success');

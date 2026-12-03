@@ -43,6 +43,7 @@ export class PerfilComponent implements OnInit {
   preferencesLoading = true;
   notificationPermission = 'unknown';
   cameraPermission = 'unknown';
+  cameraEnabled = false;
   cameraError = '';
   cameraLoading = false;
   biometriaDisponible = false;
@@ -86,6 +87,7 @@ export class PerfilComponent implements OnInit {
     if (isPlatformBrowser(this.platformId)) {
       const savedPrefs = localStorage.getItem('preferencias');
       if (savedPrefs) this.preferencias = JSON.parse(savedPrefs);
+      this.cameraEnabled = localStorage.getItem('sk_camera_enabled') === 'true';
     }
     this.cargarPreferenciasNotificaciones();
     void this.cargarEstadoBiometria();
@@ -493,6 +495,8 @@ export class PerfilComponent implements OnInit {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
       stream.getTracks().forEach(track => track.stop());
       this.cameraPermission = 'granted';
+      this.cameraEnabled = true;
+      localStorage.setItem('sk_camera_enabled', 'true');
     } catch (error: unknown) {
       const errorName = error instanceof DOMException ? error.name : '';
       this.cameraPermission = errorName === 'NotAllowedError' ? 'denied' : 'unknown';
@@ -506,6 +510,15 @@ export class PerfilComponent implements OnInit {
       this.cargarEstadoPermisos();
       this.cdr.detectChanges();
     }
+  }
+
+  desactivarPermisoCamara(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    this.cameraEnabled = false;
+    localStorage.removeItem('sk_camera_enabled');
+    this.cameraError = 'Permiso desactivado para esta aplicación. Al volver a usar la cámara se solicitará acceso según los ajustes del navegador.';
+    this.cargarEstadoPermisos();
+    this.cdr.detectChanges();
   }
 
   private async cargarEstadoBiometria(): Promise<void> {
@@ -532,10 +545,13 @@ export class PerfilComponent implements OnInit {
     this.biometriaLoading = true;
     try {
       if (this.biometriaRegistrada) {
-        await firstValueFrom(this.authService.actualizarBiometria(user.id, false));
+        const credentialId = this.webAuthn.obtenerCredencialLocalId();
+        await firstValueFrom(this.authService.actualizarBiometria(user.id, false, credentialId));
         this.biometriaRegistrada = false;
-        if (isPlatformBrowser(this.platformId)) localStorage.removeItem('sk_biometric_registered');
-        this.showToast('Biometría desactivada para esta cuenta.', 'success');
+        this.webAuthn.desmarcarRegistrada();
+        this.biometriaCredencialExistente =
+          Boolean((await firstValueFrom(this.webAuthn.estado(user.email))).tiene_credenciales);
+        this.showToast('Biometría desactivada para este dispositivo.', 'success');
       } else {
         const options = await firstValueFrom(this.webAuthn.opcionesRegistro(token));
         const credential = await this.webAuthn.crearCredencial(options.options);
@@ -543,7 +559,7 @@ export class PerfilComponent implements OnInit {
         await firstValueFrom(this.webAuthn.verificarRegistro(token, credential, deviceLabel));
         this.biometriaRegistrada = true;
         this.biometriaCredencialExistente = true;
-        this.webAuthn.marcarRegistrada();
+        this.webAuthn.marcarRegistrada(credential.id);
         this.showToast('Biometría activada para este dispositivo.', 'success');
       }
     } catch (error: unknown) {

@@ -81,7 +81,7 @@ export class AdminDashboardComponent implements OnInit {
       const deviceLabel = this.dispositivoService.detectarModelo();
 
       await firstValueFrom(this.webAuthn.verificarRegistro(token, credential, deviceLabel));
-      this.webAuthn.marcarRegistrada();
+      this.webAuthn.marcarRegistrada(credential.id);
       this.biometriaRegistrada = true;
       this.toast.show('Biometría activada. La próxima vez podrás entrar sin contraseña.', 'success');
     } catch (error: unknown) {

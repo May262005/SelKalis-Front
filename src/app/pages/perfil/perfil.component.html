@@ -193,10 +193,10 @@
           </p>
           <button type="button" class="btn-primary settings-action"
                   [disabled]="cameraLoading"
-                  (click)="solicitarPermisoCamara()">
+                  (click)="cameraEnabled ? desactivarPermisoCamara() : solicitarPermisoCamara()">
             <i class="fas" [class.fa-spinner]="cameraLoading" [class.fa-spin]="cameraLoading"
                [class.fa-camera]="!cameraLoading"></i>
-            {{ cameraLoading ? 'Solicitando permiso...' : 'Solicitar permiso de cámara' }}
+            {{ cameraLoading ? 'Solicitando permiso...' : (cameraEnabled ? 'Desactivar permiso de cámara' : 'Solicitar permiso de cámara') }}
           </button>
           <p class="settings-error" role="alert" *ngIf="cameraError">{{ cameraError }}</p>
         </section>

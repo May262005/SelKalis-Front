@@ -365,6 +365,7 @@ export class DocumentosComponent implements OnInit, OnDestroy {
         video: { facingMode: 'environment' } 
       });
       this.stream = stream;
+      localStorage.setItem('sk_camera_enabled', 'true');
       
       if (this.videoRef) {
         this.videoRef.nativeElement.srcObject = stream;

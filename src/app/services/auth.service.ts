@@ -551,10 +551,10 @@ export class AuthService {
     );
   }
 
-  actualizarBiometria(userId: string, enabled: boolean): Observable<any> {
+  actualizarBiometria(userId: string, enabled: boolean, credentialId?: string | null): Observable<any> {
     return this.requestWithRetry(
       this.http.patch(`${this.apiUrl}/usuarios/${userId}/biometria`,
-        { enabled },
+        { enabled, credential_id: credentialId || null },
         { headers: this.getAuthHeaders() }
       )
     );
