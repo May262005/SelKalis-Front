@@ -631,6 +631,12 @@ export class TratamientosComponent implements OnInit {
     this.filtrarTratamientos();
   }
 
+  onSearchInput(event: Event): void {
+    if (event.target instanceof HTMLInputElement) {
+      this.onSearchChange(event.target.value);
+    }
+  }
+
   toggleTratamiento(id: string | number) {
     this.tratamientoExpandido = this.tratamientoExpandido === id ? null : id;
     this.cdr.detectChanges();

@@ -11,7 +11,7 @@
         type="text" 
         [placeholder]="vistaActual === 'medicamentos' ? 'Buscar medicamento...' : 'Buscar tratamiento...'" 
         [(ngModel)]="terminoBusqueda"
-        (input)="onSearchChange(terminoBusqueda)"
+        (input)="onSearchInput($event)"
       >
     </div>
     <div class="filter-buttons">

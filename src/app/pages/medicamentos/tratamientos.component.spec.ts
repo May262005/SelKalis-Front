@@ -10,7 +10,7 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
   let fixture: ComponentFixture<TratamientosComponent>;
   let tratamientosService: TratamientosService;
 
-  const getTratamientosSpy = vi.fn(() => of({ success: true, data: [] }));
+  const getTratamientosSpy = vi.fn(() => of({ success: true, data: [] as Tratamiento[] }));
 
   const mockTratamientosService = {
     getTratamientos: getTratamientosSpy
@@ -87,8 +87,8 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
     expect(toastSpy).toHaveBeenCalledWith('Error al cargar los tratamientos', 'error');
   });
 
-  it('debe buscar tratamientos y medicamentos usando los datos ya cargados', () => {
-    component.tratamientos = [{
+  it('debe buscar tratamientos y medicamentos usando los datos ya cargados', async () => {
+    const tratamiento: Tratamiento = {
       id: 'tratamiento-1',
       nombre: 'Tratamiento respiratorio',
       diagnostico: 'Infección',
@@ -98,7 +98,7 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
       activo: true,
       medicamentos: [{
         id: 'medicamento-1',
-        nombre: 'Amoxicilina',
+        nombre: 'Paracetamol',
         concentracion: '500 mg',
         dosis: '1 cápsula',
         frecuencia: 'Cada 8 horas',
@@ -106,13 +106,18 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
         duracion_dias: 7,
         activo: true
       }]
-    }];
+    };
+    getTratamientosSpy.mockReturnValue(of({ success: true, data: [tratamiento] }));
+    fixture.detectChanges();
 
-    component.onSearchChange('Infección');
-    expect(component.tratamientosFiltrados.map((tratamiento: Tratamiento) => tratamiento.id))
-      .toEqual(['tratamiento-1']);
+    const searchInput: HTMLInputElement = fixture.nativeElement.querySelector('.search-box input');
+    searchInput.value = 'Para';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await fixture.whenStable();
+    fixture.detectChanges();
 
-    component.onSearchChange('Amoxicilina');
+    expect(component.terminoBusqueda).toBe('Para');
+    expect(component.tratamientos.length).toBe(1);
     expect(component.tratamientosFiltrados.map((tratamiento: Tratamiento) => tratamiento.id))
       .toEqual(['tratamiento-1']);
 
