@@ -610,7 +610,13 @@ export class TratamientosComponent implements OnInit {
       filtrados = filtrados.filter((t: Tratamiento) => matchesSearch(this.terminoBusqueda, [
         t.nombre,
         t.diagnostico,
-        t.notas
+        t.notas,
+        ...(t.medicamentos || []).flatMap(medicamento => [
+          medicamento.nombre,
+          medicamento.concentracion,
+          medicamento.dosis,
+          medicamento.instrucciones
+        ])
       ]));
     }
 

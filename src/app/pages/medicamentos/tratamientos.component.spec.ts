@@ -112,8 +112,11 @@ describe('TratamientosComponent - Pruebas Unitarias y de Integración', () => {
     expect(component.tratamientosFiltrados.map((tratamiento: Tratamiento) => tratamiento.id))
       .toEqual(['tratamiento-1']);
 
-    component.vistaActual = 'medicamentos';
     component.onSearchChange('Amoxicilina');
+    expect(component.tratamientosFiltrados.map((tratamiento: Tratamiento) => tratamiento.id))
+      .toEqual(['tratamiento-1']);
+
+    component.vistaActual = 'medicamentos';
     expect(component.medicamentosFiltrados.map(item => item.medicamento.id))
       .toEqual(['medicamento-1']);
   });
