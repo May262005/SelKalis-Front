@@ -514,7 +514,8 @@ export class PerfilComponent implements OnInit {
     try {
       this.biometriaDisponible = await this.webAuthn.disponible();
       const state = await firstValueFrom(this.webAuthn.estado(user.email));
-      this.biometriaRegistrada = Boolean(state.biometric_enabled);
+      this.biometriaRegistrada =
+        Boolean(state.biometric_enabled) && this.webAuthn.estaRegistrada();
       this.biometriaCredencialExistente = Boolean(state.tiene_credenciales);
     } catch (error) {
       console.error('No se pudo consultar el estado biométrico:', error);
@@ -535,11 +536,6 @@ export class PerfilComponent implements OnInit {
         this.biometriaRegistrada = false;
         if (isPlatformBrowser(this.platformId)) localStorage.removeItem('sk_biometric_registered');
         this.showToast('Biometría desactivada para esta cuenta.', 'success');
-      } else if (this.biometriaCredencialExistente) {
-        await firstValueFrom(this.authService.actualizarBiometria(user.id, true));
-        this.biometriaRegistrada = true;
-        if (isPlatformBrowser(this.platformId)) localStorage.setItem('sk_biometric_registered', 'true');
-        this.showToast('Biometría activada nuevamente.', 'success');
       } else {
         const options = await firstValueFrom(this.webAuthn.opcionesRegistro(token));
         const credential = await this.webAuthn.crearCredencial(options.options);

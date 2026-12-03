@@ -54,8 +54,29 @@ export class LoginComponent implements OnInit, OnDestroy {
       setTimeout(() => this.cdr.detectChanges(), 100);
     }
 
+    if (this.email) {
+      await this.sincronizarEstadoBiometria();
+    }
+
     if (this.hasValidSession()) {
       this.redirigirSegunRol({ replaceUrl: true });
+    }
+  }
+
+  async sincronizarEstadoBiometria(): Promise<void> {
+    if (!this.email?.trim()) {
+      this.biometriaRegistrada = false;
+      return;
+    }
+
+    try {
+      const estado = await this.webAuthnService.estado(this.email.trim().toLowerCase()).toPromise();
+      this.biometriaRegistrada =
+        this.webAuthnService.estaRegistrada() && Boolean(estado?.biometric_enabled);
+    } catch {
+      this.biometriaRegistrada = false;
+    } finally {
+      this.cdr.detectChanges();
     }
   }
 

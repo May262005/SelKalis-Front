@@ -19,6 +19,7 @@
           [disabled]="isLoading"
           autocomplete="off"
           (input)="onInputChange()"
+          (blur)="sincronizarEstadoBiometria()"
         >
       </div>
 
